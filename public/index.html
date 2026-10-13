@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f5f8">
+  <meta name="description" content="가볍게 남기고, 함께 보는 텍스트 메모 게시판">
+  <title>memo · 함께 쓰는 메모</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/" aria-label="메모 홈"><span class="brand-icon">m</span>memo<span class="brand-dot">.</span></a><div class="top-right"><span class="shared-label"><span class="status-dot"></span>함께 쓰는 공간</span><button id="logout" class="quiet" hidden>잠그기</button></div></header>
+  <main>
+    <section class="intro"><div class="eyebrow">A LITTLE SPACE FOR YOUR THOUGHTS</div><h1>생각은 짧게.<br>메모는 여기에.</h1><p>남겨두고 싶은 문장, 나누고 싶은 링크.<br>누구나 쓰고 지울 수 있는 작은 게시판입니다.</p><button id="new-memo" class="primary"><span aria-hidden="true">＋</span> 메모 남기기</button></section>
+    <section class="board" aria-label="메모 게시판"><div class="board-toolbar"><h2>모든 메모 <span id="memo-count">—</span></h2><div class="sort" role="group" aria-label="메모 정렬"><button id="latest" aria-pressed="true">최신순</button><button id="popular" aria-pressed="false">조회순</button></div></div><div id="board-status" class="board-status" role="status">메모를 불러오는 중입니다…</div><div id="memo-grid" class="memo-grid"></div><button id="load-more" class="secondary more" hidden>더 보기</button></section>
+  </main>
+  <footer><div class="storage"><div class="storage-label"><span>메모 저장공간</span><span id="storage-text">연결 중…</span></div><progress id="storage-progress" value="0" max="100" aria-label="텍스트 저장 용량 사용률"></progress><div class="storage-note">제목과 본문의 텍스트 용량 기준 · DB 요금제 한도와 별개</div></div><span class="footer-mark">가볍게 쓰고, 편하게 나누세요.</span></footer>
+  <dialog id="editor"><form id="memo-form"><div class="dialog-top"><span class="eyebrow">NEW MEMO</span><button type="button" class="close" data-close="editor" aria-label="닫기">×</button></div><h2>남겨두고 싶은 것.</h2><label for="title">제목</label><input id="title" name="title" placeholder="메모에 이름을 붙여주세요" maxlength="120" required><label for="content">내용</label><textarea id="content" name="content" placeholder="자유롭게 적어주세요. 링크도 함께 남길 수 있어요." maxlength="100000" required rows="9"></textarea><div class="form-bottom"><span id="char-count">0 / 100,000</span><button type="submit" class="primary" id="submit-memo">메모 올리기 <span aria-hidden="true">↗</span></button></div><p id="editor-error" class="error" role="alert"></p></form></dialog>
+  <dialog id="reader"><div class="dialog-top"><span class="eyebrow">MEMO</span><button type="button" class="close" data-close="reader" aria-label="닫기">×</button></div><h2 id="reader-title"></h2><div id="reader-meta" class="meta"></div><div id="reader-content" class="reader-content"></div><div class="reader-bottom"><button id="delete-memo" class="danger">메모 삭제</button><button id="copy-link" class="secondary">메모 링크 복사</button></div><p id="reader-error" class="error" role="alert"></p></dialog>
+  <dialog id="delete-confirm"><form id="delete-form"><div class="dialog-top"><span class="eyebrow">DELETE MEMO</span><button type="button" class="close" data-close="delete-confirm" aria-label="닫기">×</button></div><h2>이 메모를 삭제할까요?</h2><p class="muted">삭제한 메모는 되돌릴 수 없습니다.</p><div class="confirm-actions"><button type="button" class="secondary" data-close="delete-confirm">취소</button><button type="submit" id="confirm-delete" class="danger filled">삭제하기</button></div><p id="delete-error" class="error" role="alert"></p></form></dialog>
+  <dialog id="login"><form id="login-form"><span class="eyebrow">PRIVATE SPACE</span><h2>비밀번호를 입력해 주세요.</h2><p class="muted">이 게시판에는 접속 비밀번호가 설정되어 있습니다.</p><label for="password">접속 비밀번호</label><input id="password" type="password" autocomplete="current-password" required maxlength="1024"><button id="login-submit" type="submit" class="primary full">게시판 열기 <span aria-hidden="true">↗</span></button><p id="login-error" class="error" role="alert"></p></form></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
