@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import files from '../api/files.js';
 import { PGlite } from '@electric-sql/pglite';
 import { neonConfig } from '@neondatabase/serverless';
 import session from '../api/session.js';
@@ -27,15 +27,16 @@ neonConfig.fetchFunction = async (_url, options) => {
     return new Response(JSON.stringify(result));
   } catch (error) { sqlErrors.push(error.message); return new Response(JSON.stringify({ message: error.message }), { status: 400 }); }
 };
-const routes = { '/session': session, '/memos': memos, '/memo': memo, '/storage': storage };
-const server = createServer((req, res) => routes[new URL(req.url, 'http://localhost').pathname](req, res));
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const base = `http://127.0.0.1:${server.address().port}`;
+const routes = { '/session': session, '/memos': memos, '/memo': memo, '/storage': storage, '/files': files };
 async function call(path, method = 'GET', body, headers = {}) {
-  const response = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { status: response.status, data: await response.json(), headers: response.headers };
+ const headerMap = Object.fromEntries(Object.entries({'content-type':'application/json',host:'localhost',...headers}).map(([k,v])=>[k.toLowerCase(),v]));
+ const req = {url:path,method,headers:headerMap,body:body===undefined?undefined:JSON.stringify(body)};
+ const resultHeaders=new Headers();let output;
+ const res={statusCode:200,setHeader(k,v){resultHeaders.set(k,v);},end(value){output=value;}};
+ await routes[new URL(path,'http://localhost').pathname](req,res);
+ return {status:res.statusCode,data:JSON.parse(output),headers:resultHeaders};
 }
-after(async () => { await new Promise(resolve => server.close(resolve)); await pg.close(); });
+after(async()=>{await pg.close();});
 
 test('실제 PostgreSQL: 작성 → 목록 → 조회수 → 삭제 → 용량 반환', async () => {
   let response = await call('/storage');
@@ -107,3 +108,66 @@ test('목록 30개씩 페이지 처리', async () => {
   assert.equal(new Set([...first.memos, ...second.memos].map(row => row.id)).size, 32);
   for (const id of ids) await call(`/memo?id=${id}`, 'DELETE');
 });
+
+test('Markdown edit, revision conflict, search and categories', async()=>{
+ const before=(await call('/storage')).data.usedBytes;
+ const created=await call('/memos','POST',{title:'Edit target',content:'## Before',category:'Academics',format:'markdown'});
+ assert.equal(created.status,201,sqlErrors.join('\n'));
+ const id=created.data.id;
+ let opened=(await call('/memo?id='+id,'POST')).data;
+ assert.equal(opened.format,'markdown');assert.equal(opened.category,'Academics');
+ const revision=opened.updated_at;
+ const edited=await call('/memo?id='+id,'PATCH',{title:'Edited',content:'## After\nLonger body',category:'Research',format:'markdown',revision});
+ assert.equal(edited.status,200,JSON.stringify(edited.data)+sqlErrors.join('\n'));
+ assert.equal((await call('/memo?id='+id,'PATCH',{title:'Conflict',content:'stale',revision:'2000-01-01T00:00:00.000Z'})).status,409);
+ const found=(await call('/memos?q=Longer&category=Research')).data;
+ assert.equal(found.memos.length,1);assert.equal(found.memos[0].title,'Edited');
+ assert.ok(found.categories.some(c=>c.category==='Research'));
+ assert.equal((await call('/storage')).data.usedBytes-before,Buffer.byteLength('Edited## After\nLonger body'));
+ await call('/memo?id='+id,'DELETE');assert.equal((await call('/storage')).data.usedBytes,before);
+});
+
+test('Files persist, quota counts raw bytes and cascade delete returns space',async()=>{
+ const before=(await call('/storage')).data.usedBytes;
+ const created=await call('/memos','POST',{title:'Files',content:'Body'});
+ const id=created.data.id,payload={name:'notes.pdf',type:'application/pdf',data:Buffer.from('%PDF sample data').toString('base64')};
+ const upload=await call('/files?memo='+id,'POST',payload);
+ assert.equal(upload.status,201,JSON.stringify(upload.data)+sqlErrors.join('\n'));
+ const file=(await call('/files?id='+upload.data.id)).data;assert.equal(file.data,payload.data);
+ assert.equal(file.type,'application/pdf');assert.equal(Number(file.bytes),Buffer.from(payload.data,'base64').length);
+ assert.equal((await call('/memo?id='+id,'POST')).data.files.length,1);
+ const used=(await call('/storage')).data.usedBytes;
+ const invalid=await call('/files?memo='+id,'POST',{...payload,data:'!!!'});assert.equal(invalid.status,400);
+ assert.equal((await call('/files?memo='+id,'POST',{...payload,data:Buffer.alloc(2097153).toString('base64')})).status,413);
+ assert.equal((await call('/storage')).data.usedBytes,used);
+ await call('/files?id='+upload.data.id,'DELETE');
+ assert.equal((await call('/storage')).data.usedBytes,before+Buffer.byteLength('FilesBody'));
+ const html=await call('/files?memo='+id,'POST',{name:'page.html',type:'text/html',data:Buffer.from('<script>alert(1)</script>').toString('base64')});
+ assert.equal(html.data.type,'application/octet-stream');
+ await call('/files?memo='+id,'POST',payload);
+ await call('/memo?id='+id,'DELETE');
+ assert.equal((await call('/files?id='+html.data.id)).status,404);
+ assert.equal((await call('/storage')).data.usedBytes,before);
+ assert.deepEqual(sqlErrors,[]);
+});
+
+test('Failed edits and concurrent file uploads never over-reserve quota',async()=>{
+ const created=await call('/memos','POST',{title:'T',content:'C'});
+ const id=created.data.id;
+ process.env.MEMO_STORAGE_LIMIT_MB=String(12/1048576);
+ const uploads=await Promise.all(Array.from({length:5},(_,i)=>call('/files?memo='+id,'POST',{name:'f'+i,data:Buffer.alloc(5).toString('base64')})));
+ assert.equal(uploads.filter(r=>r.status===201).length,2);
+ assert.equal((await call('/storage')).data.usedBytes,12);
+ assert.equal((await call('/memo?id='+id,'PATCH',{title:'Too much',content:'x'.repeat(50)})).status,507);
+ assert.equal((await call('/storage')).data.usedBytes,12);
+ assert.equal((await call('/memo?id='+id,'POST')).data.title,'T');
+ await call('/memo?id='+id,'DELETE');assert.equal((await call('/storage')).data.usedBytes,0);
+ delete process.env.MEMO_STORAGE_LIMIT_MB;
+ process.env.APP_PASSWORD='file-secret';
+ assert.equal((await call('/files?id='+id)).status,401);
+ assert.equal((await call('/files?memo='+id,'POST',{})).status,401);
+ delete process.env.APP_PASSWORD;
+ assert.deepEqual(sqlErrors,[]);
+});
+
+test('Category choices are fixed and empty category defaults to General',async()=>{const result=await call('/memos','POST',{title:'Category',content:'Body'});assert.equal((await call('/memo?id='+result.data.id,'POST')).data.category,'General');assert.equal((await call('/memos','POST',{title:'bad',content:'body',category:'Other'})).status,400);await call('/memo?id='+result.data.id,'DELETE');});
