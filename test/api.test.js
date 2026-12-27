@@ -7,6 +7,7 @@ import session from '../api/session.js';
 import memos from '../api/memos.js';
 import memo from '../api/memo.js';
 import storage from '../api/storage.js';
+import devices from '../api/devices.js';
 
 // Neon의 HTTP 전송만 로컬 PostgreSQL로 교체. 실제 API/SQL은 그대로 실행.
 const pg = new PGlite();
@@ -27,7 +28,7 @@ neonConfig.fetchFunction = async (_url, options) => {
     return new Response(JSON.stringify(result));
   } catch (error) { sqlErrors.push(error.message); return new Response(JSON.stringify({ message: error.message }), { status: 400 }); }
 };
-const routes = { '/session': session, '/memos': memos, '/memo': memo, '/storage': storage, '/files': files };
+const routes = { '/session': session, '/memos': memos, '/memo': memo, '/storage': storage, '/files': files, '/devices': devices };
 async function call(path, method = 'GET', body, headers = {}) {
  const headerMap = Object.fromEntries(Object.entries({'content-type':'application/json',host:'localhost',...headers}).map(([k,v])=>[k.toLowerCase(),v]));
  const req = {url:path,method,headers:headerMap,body:body===undefined?undefined:JSON.stringify(body)};
@@ -111,7 +112,7 @@ test('목록 30개씩 페이지 처리', async () => {
 
 test('Markdown edit, revision conflict, search and categories', async()=>{
  const before=(await call('/storage')).data.usedBytes;
- const created=await call('/memos','POST',{title:'Edit target',content:'## Before',category:'Academics',format:'markdown'});
+ const created=await call('/memos','POST',{title:'Edit target',content:'## Before',category:'Academics',format:'plain'});
  assert.equal(created.status,201,sqlErrors.join('\n'));
  const id=created.data.id;
  let opened=(await call('/memo?id='+id,'POST')).data;
@@ -171,3 +172,66 @@ test('Failed edits and concurrent file uploads never over-reserve quota',async()
 });
 
 test('Category choices are fixed and empty category defaults to General',async()=>{const result=await call('/memos','POST',{title:'Category',content:'Body'});assert.equal((await call('/memo?id='+result.data.id,'POST')).data.category,'General');assert.equal((await call('/memos','POST',{title:'bad',content:'body',category:'Other'})).status,400);await call('/memo?id='+result.data.id,'DELETE');});
+
+const signIn = async (headers = {}) => (await call('/session', 'POST', { password: 'device-secret' }, headers)).headers.get('set-cookie').split(';')[0];
+test('기기 등록, 원격 해제, 잠금과 비밀번호 변경 시 무효화', async () => {
+  process.env.APP_PASSWORD = 'device-secret';
+  try {
+    assert.equal((await call('/devices')).status, 401);
+    assert.equal((await call('/devices', 'POST', { name: 'x' })).status, 401);
+    const phone = { cookie: await signIn() }, laptop = { cookie: await signIn() };
+    assert.equal((await call('/session', 'GET', undefined, phone)).data.registered, false);
+    assert.equal((await call('/devices', 'POST', { name: ' ' }, phone)).status, 400);
+    const registered = await call('/devices', 'POST', { name: '내 폰' }, phone);
+    assert.equal(registered.status, 200, sqlErrors.join('\n'));
+    assert.match(registered.headers.get('set-cookie'), /Max-Age=15552000/);
+    const session = await call('/session', 'GET', undefined, phone);
+    assert.equal(session.data.registered, true);
+    assert.match(session.headers.get('set-cookie'), /Max-Age=15552000/);
+    // 등록하지 않은 로그인은 7일 뒤 끝나고, 등록한 기기는 남습니다.
+    await pg.query("UPDATE memo_sessions SET expires_at = expires_at - interval '8 days'");
+    assert.equal((await call('/storage', 'GET', undefined, laptop)).status, 401);
+    assert.equal((await call('/storage', 'GET', undefined, phone)).status, 200);
+    const other = { cookie: await signIn() };
+    const list = (await call('/devices', 'GET', undefined, other)).data.devices;
+    assert.equal(list.length, 2);
+    assert.equal(JSON.stringify(list).includes('token'), false);
+    const target = list.find(device => device.name === '내 폰');
+    assert.equal(target.current, false);
+    assert.equal((await call('/devices?id=' + target.id, 'DELETE', undefined, other)).status, 200);
+    assert.equal((await call('/storage', 'GET', undefined, phone)).status, 401);
+    // 잠그면 복사해 둔 쿠키도 통하지 않습니다.
+    await call('/session', 'DELETE', undefined, other);
+    assert.equal((await call('/storage', 'GET', undefined, other)).status, 401);
+    const last = { cookie: await signIn() };
+    process.env.APP_PASSWORD = 'device-secret-2';
+    assert.equal((await call('/storage', 'GET', undefined, last)).status, 401);
+  } finally { delete process.env.APP_PASSWORD; await pg.query('DELETE FROM memo_sessions; '); await pg.query('DELETE FROM memo_login_attempts'); }
+});
+test('로그인 시도 제한: 동시 요청, 주소별·전체 한도, 로그인한 기기 유지', async () => {
+  process.env.APP_PASSWORD = 'device-secret'; process.env.VERCEL = '1';
+  const from = ip => ({ 'x-vercel-forwarded-for': ip });
+  const guess = ip => call('/session', 'POST', { password: 'wrong' }, from(ip));
+  try {
+    const device = { cookie: await signIn(from('9.9.9.9')) };
+    const results = await Promise.all(Array.from({ length: 20 }, () => guess('1.1.1.1')));
+    assert.equal(results.filter(result => result.status === 401).length, 5);
+    assert.equal(results.filter(result => result.status === 429).length, 15);
+    assert.ok(Number(results.find(result => result.status === 429).headers.get('retry-after')) > 0);
+    assert.equal((await call('/session', 'POST', { password: 'device-secret' }, from('1.1.1.1'))).status, 429);
+    assert.equal((await call('/session', 'POST', { password: 'device-secret' }, from('2.2.2.2'))).status, 200);
+    // 같은 IPv6 /64 안에서 주소를 바꿔도 같은 곳으로 셉니다.
+    for (let i = 0; i < 5; i++) assert.equal((await guess('2001:db8:1:2:3:4:5:' + i)).status, 401);
+    assert.equal((await guess('2001:db8:1:2:9:9:9:9')).status, 429);
+    for (let i = 0; i < 90; i++) assert.equal((await guess('10.0.0.' + i)).status, 401);
+    assert.equal((await call('/session', 'POST', { password: 'device-secret' }, from('3.3.3.3'))).status, 429);
+    assert.equal((await call('/storage', 'GET', undefined, device)).status, 200);
+    await pg.query("UPDATE memo_login_attempts SET reset_at = now() - interval '1 second'");
+    assert.equal((await call('/session', 'POST', { password: 'device-secret' }, from('1.1.1.1'))).status, 200);
+  } finally { delete process.env.APP_PASSWORD; delete process.env.VERCEL; await pg.query('DELETE FROM memo_sessions'); await pg.query('DELETE FROM memo_login_attempts'); }
+});
+test('비밀번호 없는 배포는 모든 API를 막음', async () => {
+  process.env.VERCEL = '1';
+  try { for (const path of ['/session', '/memos', '/storage', '/devices']) assert.equal((await call(path)).status, 503); }
+  finally { delete process.env.VERCEL; }
+});

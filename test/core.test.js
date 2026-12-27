@@ -1,23 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { authorized, sessionToken, passwordMatches, validateMemo, memoId, sameOrigin, capacity, cookie } from '../lib/core.js';
-import { linkSegments } from '../public/links.js';
+import { validateMemo, memoId, capacity } from '../lib/core.js';
+import { cookie, passwordMatches, protectedMode, sameOrigin } from '../lib/auth.js';
 
-test('비밀번호 미설정은 공개, 설정하면 유효한 서명 쿠키만 허용', () => {
+test('비밀번호 비교, 쿠키 속성, 배포 환경의 비밀번호 필수', () => {
   delete process.env.APP_PASSWORD;
-  assert.equal(authorized({ headers: {} }), true);
+  assert.equal(protectedMode(), false);
+  process.env.VERCEL = '1'; assert.throws(protectedMode, { status: 503 });
+  process.env.APP_PASSWORD = '  '; assert.throws(protectedMode, { status: 503 }); delete process.env.VERCEL;
   process.env.APP_PASSWORD = 'test-secret';
-  assert.equal(authorized({ headers: {} }), false);
-  const now = Date.now(), token = sessionToken(now);
-  const req = { headers: { cookie: `memo_session=${token}` } };
-  assert.equal(authorized(req, now), true);
-  assert.equal(authorized(req, now + 8 * 86400000), false);
-  assert.equal(authorized({ headers: { cookie: `memo_session=${token}bad` } }, now), false);
+  assert.equal(protectedMode(), true);
   assert.equal(passwordMatches('test-secret'), true);
-  assert.equal(passwordMatches('wrong'), false);
-  assert.match(cookie(token, { headers: { 'x-forwarded-proto': 'https' } }), /HttpOnly; SameSite=Strict.*Secure/);
-  process.env.APP_PASSWORD = 'changed-secret';
-  assert.equal(authorized(req, now), false);
+  for (const wrong of ['wrong', '', null, ['test-secret']]) assert.equal(passwordMatches(wrong), false);
+  assert.match(cookie('x', { headers: { 'x-forwarded-proto': 'https' } }, 7), /HttpOnly; SameSite=Strict.*Max-Age=604800; Secure/);
   delete process.env.APP_PASSWORD;
 });
 test('UTF-8 용량, 필수 입력, 제목과 본문 한도', () => {
@@ -31,11 +26,4 @@ test('잘못된 ID와 외부 사이트 변경 요청 거절', () => {
   assert.throws(() => sameOrigin({ headers: { host: 'memo.example', origin: 'https://evil.example' } }));
   assert.throws(() => sameOrigin({ headers: { host: 'memo.example', 'sec-fetch-site': 'cross-site' } }));
   sameOrigin({ headers: { host: 'memo.example', origin: 'https://memo.example' } });
-});
-test('링크만 인식하며 원문과 문장부호를 보존', () => {
-  const content = '<script>alert(1)</script> https://example.com/a_(b). (https://example.com) www.example.com javascript:alert(1)';
-  const parts = linkSegments(content);
-  assert.equal(parts.map(x => x.text).join(''), content);
-  assert.deepEqual(parts.filter(x => x.href).map(x => x.href), ['https://example.com/a_(b)', 'https://example.com', 'https://www.example.com']);
-  assert.equal(parts.some(x => x.href?.startsWith('javascript:')), false);
 });
