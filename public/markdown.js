@@ -1,16 +1,8 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
-import { linkSegments } from './links.js';
-export function renderContent(element, content, format = 'markdown') {
-  element.classList.toggle('plain-text', format === 'plain');
-  if (format === 'plain') {
-    element.replaceChildren(...linkSegments(content).map(part => {
-      if (!part.href) return document.createTextNode(part.text);
-      const a = document.createElement('a'); a.href = part.href; a.textContent = part.text;
-      a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;
-    })); return;
-  }
-  element.innerHTML = DOMPurify.sanitize(marked.parse(content, {gfm:true, breaks:false}), {
+export function renderContent(element, content) {
+  // 엔터 한 번도 줄바꿈으로 표시합니다.
+  element.innerHTML = DOMPurify.sanitize(marked.parse(content, {gfm:true, breaks:true}), {
     USE_PROFILES:{html:true}, FORBID_TAGS:['style','form','input','button','iframe','object','embed','video','audio'],
     FORBID_ATTR:['style','srcset','id','name']
   });

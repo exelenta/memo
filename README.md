@@ -5,7 +5,7 @@
 ## 바뀐 기능
 
 - 마크다운 작성·수정·실시간 미리보기: 제목, 목록, 인용, 코드, 표, 링크
-- 일반 텍스트 모드 및 기존 글 원문 보존, .md/.txt 가져오기·원문 다운로드
+- 모든 글을 마크다운으로 표시하며 엔터 한 번도 줄바꿈으로 처리, .md/.txt 가져오기·.md 원문 다운로드
 - 제목·본문 검색, 고정 분류(General / Academics / Research / Projects), 최신순·조회수순 정렬, 공유 링크
 - 이미지·PDF·오디오·영상 미리보기 및 모든 형식의 파일 다운로드. 파일당 2 MiB, 여러 파일을 순차 업로드
 - 한국 시간 자정에 바뀌는 오늘의 가사. 출처를 확인한 짧은 구절 14곡을 순환합니다. public/lyrics.js에서 목록을 늘릴 수 있습니다. 브라우저가 열려 있으면 1분 이내 갱신하며 다시 활성화해도 즉시 갱신합니다. 외부 가사 API나 별도 예약 작업은 필요하지 않습니다.
@@ -17,7 +17,7 @@
 
 기존 Vercel 프로젝트에서 이 저장소의 main 브랜치를 사용하면 됩니다. Framework: Other, 빌드 명령: npm run check, 출력: public (vercel.json에 설정됨). 기존 DATABASE_URL, APP_PASSWORD와 MEMO_STORAGE_LIMIT_MB를 유지하세요. 추가 서비스나 저장소 키는 필요하지 않습니다.
 
-첫 API 요청 시 기존 테이블에 format, category, updated_at 열과 memo_files 테이블을 추가합니다. 기존 글은 plain 형식으로 남아 마크다운 기호가 갑자기 해석되지 않습니다. CREATE/ALTER TABLE 및 INDEX 권한이 필요합니다. 원래 테이블과 글을 삭제하는 마이그레이션은 없습니다.
+첫 API 요청 시 기존 테이블에 format, category, updated_at 열과 memo_files 테이블을 추가합니다. 기존 텍스트 글도 화면에서는 마크다운으로 표시합니다. 본문 원문과 format 값은 일괄 변경하지 않으며, 글을 수정해 저장하면 format이 markdown으로 바뀝니다. CREATE/ALTER TABLE 및 INDEX 권한이 필요합니다. 원래 테이블과 글을 삭제하는 마이그레이션은 없습니다.
 
 ### 환경변수
 

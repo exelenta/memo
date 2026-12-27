@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { authorized, sessionToken, passwordMatches, validateMemo, memoId, sameOrigin, capacity, cookie } from '../lib/core.js';
-import { linkSegments } from '../public/links.js';
 
 test('비밀번호 미설정은 공개, 설정하면 유효한 서명 쿠키만 허용', () => {
   delete process.env.APP_PASSWORD;
@@ -31,11 +30,4 @@ test('잘못된 ID와 외부 사이트 변경 요청 거절', () => {
   assert.throws(() => sameOrigin({ headers: { host: 'memo.example', origin: 'https://evil.example' } }));
   assert.throws(() => sameOrigin({ headers: { host: 'memo.example', 'sec-fetch-site': 'cross-site' } }));
   sameOrigin({ headers: { host: 'memo.example', origin: 'https://memo.example' } });
-});
-test('링크만 인식하며 원문과 문장부호를 보존', () => {
-  const content = '<script>alert(1)</script> https://example.com/a_(b). (https://example.com) www.example.com javascript:alert(1)';
-  const parts = linkSegments(content);
-  assert.equal(parts.map(x => x.text).join(''), content);
-  assert.deepEqual(parts.filter(x => x.href).map(x => x.href), ['https://example.com/a_(b)', 'https://example.com', 'https://www.example.com']);
-  assert.equal(parts.some(x => x.href?.startsWith('javascript:')), false);
 });

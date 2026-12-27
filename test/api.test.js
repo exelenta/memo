@@ -111,7 +111,7 @@ test('목록 30개씩 페이지 처리', async () => {
 
 test('Markdown edit, revision conflict, search and categories', async()=>{
  const before=(await call('/storage')).data.usedBytes;
- const created=await call('/memos','POST',{title:'Edit target',content:'## Before',category:'Academics',format:'markdown'});
+ const created=await call('/memos','POST',{title:'Edit target',content:'## Before',category:'Academics',format:'plain'});
  assert.equal(created.status,201,sqlErrors.join('\n'));
  const id=created.data.id;
  let opened=(await call('/memo?id='+id,'POST')).data;
