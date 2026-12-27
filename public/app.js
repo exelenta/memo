@@ -14,7 +14,7 @@ function lock() {
   $('memo-grid').replaceChildren();$('categories').replaceChildren();$('memo-count').textContent='—';$('storage-text').textContent='보관함이 잠겨 있습니다.';$('storage-progress').value=0;$('load-more').hidden=true;
   state.dirty=false;state.pending=[];state.existing=[];state.editing=null;state.removed.clear();$('memo-form').reset();$('editor-preview').replaceChildren();$('pending-files').replaceChildren();
   $('reader-content').replaceChildren();$('reader-files').replaceChildren();$('reader-title').textContent='';$('reader-meta').textContent='';$('toc').replaceChildren();
-  clearTimeout(draftTimer);sessionStorage.removeItem('memo-draft');
+  clearTimeout(draftTimer);draftTimer=0;clearDrafts();
   for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
   $('board-status').hidden=false;$('board-status').textContent='비밀번호를 입력해 보관함을 열어 주세요.';show('login');
 }
@@ -97,7 +97,7 @@ function renderFiles(files){
         const readerVersion=state.readerVersion;
         try{const data=await get();if(readerVersion!==state.readerVersion)return;const url=blobUrl(fileBlob(data));preview=element('div','file-preview');let media;
           if(file.type.startsWith('image/')){media=element('img');media.alt=file.name;}
-          else if(file.type==='application/pdf'){media=element('iframe');media.title=file.name;media.setAttribute('sandbox','');}
+          else if(file.type==='application/pdf'){media=element('iframe');media.title=file.name;}
           else{media=element(file.type.startsWith('audio/')?'audio':'video');media.controls=true;}
           media.src=url;preview.append(media);wrap.append(preview);view.textContent='접기';
         }catch(e){toast(e.message);}finally{view.disabled=false;}
@@ -108,15 +108,19 @@ function renderFiles(files){
 }
 function draftValue(){return {id:state.editing?.id||null,revision:state.editing?.updated_at||null,title:$('title').value,content:$('content').value,category:$('category').value,format:$('format').value};}
 function updatePreview(){renderContent($('editor-preview'),$('content').value,$('format').value);$('char-count').textContent=$('content').value.length.toLocaleString()+' / 100,000';}
-function changed(){state.dirty=true;updatePreview();clearTimeout(draftTimer);draftTimer=setTimeout(()=>{try{sessionStorage.setItem('memo-draft',JSON.stringify(draftValue()));$('draft-status').textContent='이 탭에 임시 보관됨';}catch{$('draft-status').textContent='임시 보관 불가 · 저장해 주세요';}},400);}
+// 글마다 따로 보관해 다른 글을 수정해도 새 글 초안을 덮어쓰지 않습니다.
+function draftKey(id=state.editing?.id){return 'memo-draft:'+(id||'new');}
+function clearDrafts(){for(const key of Object.keys(sessionStorage))if(key.startsWith('memo-draft'))sessionStorage.removeItem(key);}
+function saveDraft(){clearTimeout(draftTimer);draftTimer=0;try{sessionStorage.setItem(draftKey(),JSON.stringify(draftValue()));$('draft-status').textContent='이 탭에 임시 보관됨';}catch{$('draft-status').textContent='임시 보관 불가 · 저장해 주세요';}}
+function changed(){state.dirty=true;updatePreview();clearTimeout(draftTimer);draftTimer=setTimeout(saveDraft,400);}
 function openEditor(memo=null){
   state.editing=memo?{id:memo.id,updated_at:memo.updated_at}:null;state.pending=[];state.existing=[...(memo?.files||[])];state.removed.clear();state.dirty=false;
   let value=memo||{title:'',content:'',category:'General',format:'markdown'};
-  try{const draft=JSON.parse(sessionStorage.getItem('memo-draft')||'null');if(draft&&draft.id===(memo?.id||null)&&(!memo||draft.revision===memo.updated_at)){value=draft;state.dirty=true;toast('이 탭에서 작성 중이던 내용을 복원했습니다.');}}catch{}
+  try{const draft=JSON.parse(sessionStorage.getItem(draftKey())||'null');if(draft&&draft.id===(memo?.id||null)&&(!memo||draft.revision===memo.updated_at)){value=draft;state.dirty=true;toast('이 탭에서 작성 중이던 내용을 복원했습니다.');}}catch{}
   for(const id of ['title','content','category','format'])$(id).value=id==='category'?normalizeCategory(value.category):(value[id]??'');
   $('editor-error').textContent='';$('draft-status').textContent=memo?'기록 수정 중':'새로운 기록';setPreview(false);renderPending();updatePreview();show('editor');$('editor').scrollTop=0;$('title').focus();
 }
-function closeEditor(){if(state.saving)return;if(state.dirty&&!confirm('작성 중인 내용이 있습니다. 편집기를 닫을까요? 텍스트는 이 탭에 임시 보관됩니다. 첨부 대기 파일은 사라집니다.'))return;$('editor').close();state.dirty=false;}
+function closeEditor(){if(state.saving)return;if(state.dirty&&!confirm('작성 중인 내용이 있습니다. 편집기를 닫을까요? 텍스트는 이 탭에 임시 보관됩니다. 첨부 대기 파일은 사라집니다.'))return;if(draftTimer)saveDraft();$('editor').close();state.dirty=false;}
 function setPreview(value){$('editor-body').classList.toggle('preview-only',value);$('write-tab').setAttribute('aria-pressed',String(!value));$('preview-tab').setAttribute('aria-pressed',String(value));updatePreview();}
 function renderPending(){
   $('pending-files').replaceChildren();
@@ -133,11 +137,12 @@ $('memo-form').onsubmit=async e=>{
   try{
     const data={...draftValue(),revision:state.editing?.updated_at};
     const result=await request(state.editing?'memo?id='+state.editing.id:'memos',{method:state.editing?'PATCH':'POST',body:JSON.stringify(data)});
+    clearTimeout(draftTimer);draftTimer=0;sessionStorage.removeItem(draftKey());
     state.editing={id:result.id,updated_at:result.updated_at};
     while(state.removed.size){const id=state.removed.values().next().value;await request('files?id='+id,{method:'DELETE'});state.removed.delete(id);state.existing=state.existing.filter(f=>f.id!==id);}
     while(state.pending.length){const file=state.pending[0];const uploaded=await request('files?memo='+result.id,{method:'POST',body:JSON.stringify({name:file.name,type:file.type,data:await base64(file)})});state.pending.shift();state.existing.push(uploaded);}
-    state.dirty=false;clearTimeout(draftTimer);sessionStorage.removeItem('memo-draft');$('editor').close();toast('기록을 저장했습니다.');await refresh();await openMemo(result.id);
-  }catch(error){$('editor-error').textContent=(state.editing?'본문 저장 후 파일 처리 중이라면, 남은 파일을 확인하고 다시 저장해 주세요. ':'')+error.message;state.dirty=true;try{sessionStorage.setItem('memo-draft',JSON.stringify(draftValue()));}catch{}}
+    state.dirty=false;$('editor').close();toast('기록을 저장했습니다.');await refresh();await openMemo(result.id);
+  }catch(error){$('editor-error').textContent=(state.editing?'본문 저장 후 파일 처리 중이라면, 남은 파일을 확인하고 다시 저장해 주세요. ':'')+error.message;state.dirty=true;saveDraft();}
   finally{state.saving=false;for(const input of $('memo-form').querySelectorAll('input,textarea,select,button'))input.disabled=false;renderPending();}
 };
 $('new-memo').onclick=()=>{if(state.authenticated)openEditor();else show('login');};
