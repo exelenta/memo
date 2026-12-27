@@ -2,7 +2,7 @@ import { CATEGORIES, normalizeCategory } from './categories.js';
 import { dailyLyric } from './lyrics.js';
 import { renderContent } from './markdown.js';
 const $ = id => document.getElementById(id);
-const state = { sort:'latest', category:'', q:'', offset:0, version:0, readerVersion:0, current:null, editing:null, pending:[], existing:[], removed:new Set(), dirty:false, authenticated:false, saving:false, urls:[], categories:[], count:0 };
+const state = { sort:'latest', category:'', q:'', offset:0, version:0, readerVersion:0, current:null, editing:null, pending:[], existing:[], removed:new Set(), dirty:false, authenticated:false, registered:false, saving:false, urls:[], categories:[], count:0 };
 const date = value => new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 const bytes = n => Number(n)<1024 ? n+' B' : Number(n)<1048576 ? (n/1024).toFixed(1)+' KB' : (n/1048576).toFixed(1)+' MB';
 let toastTimer, searchTimer, draftTimer, deferredInstall;
@@ -10,7 +10,7 @@ function toast(message) { $('toast').textContent=message; $('toast').hidden=fals
 function show(id) { if (!$(id).open) $(id).showModal(); }
 function clearUrls(){for(const url of state.urls)URL.revokeObjectURL(url);state.urls=[];}
 function lock() {
-  state.authenticated=false;state.version++;state.readerVersion++;state.current=null;clearUrls();
+  state.authenticated=false;state.registered=false;$('devices-button').hidden=true;$('device-list').replaceChildren();state.version++;state.readerVersion++;state.current=null;clearUrls();
   $('memo-grid').replaceChildren();$('categories').replaceChildren();$('memo-count').textContent='—';$('storage-text').textContent='보관함이 잠겨 있습니다.';$('storage-progress').value=0;$('load-more').hidden=true;
   state.dirty=false;state.pending=[];state.existing=[];state.editing=null;state.removed.clear();$('memo-form').reset();$('editor-preview').replaceChildren();$('pending-files').replaceChildren();
   $('reader-content').replaceChildren();$('reader-files').replaceChildren();$('reader-title').textContent='';$('reader-meta').textContent='';$('toc').replaceChildren();
@@ -161,14 +161,45 @@ $('attach-button').onclick=()=>$('file-input').click();$('file-input').onchange=
 $('import-button').onclick=()=>$('import-file').click();$('import-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>400000)throw Error('텍스트 파일은 400 KB 이하만 가져올 수 있습니다.');const text=await f.text();if(text.length>100000)throw Error('본문은 100,000자까지 가능합니다.');if($('content').value&&!confirm('현재 본문을 파일 내용으로 바꿀까요?'))return;$('content').value=text;if(!$('title').value)$('title').value=f.name.replace(/\.(md|markdown|txt)$/i,'');changed();}catch(error){toast(error.message);}finally{e.target.value='';}};
 $('drop-zone').ondragover=e=>{e.preventDefault();if(!state.saving)$('drop-zone').classList.add('dragging');};$('drop-zone').ondragleave=()=>$('drop-zone').classList.remove('dragging');$('drop-zone').ondrop=e=>{e.preventDefault();$('drop-zone').classList.remove('dragging');if(!state.saving)addFiles(e.dataTransfer.files);};
 $('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.q=$('search').value.trim();void load(true);},250);};$('sort').onchange=()=>{state.sort=$('sort').value;void load(true);};$('load-more').onclick=()=>void load();
-$('login').addEventListener('cancel',e=>e.preventDefault());$('login-form').onsubmit=async e=>{e.preventDefault();$('login-submit').disabled=true;$('login-error').textContent='';try{await request('session',{method:'POST',body:JSON.stringify({password:$('password').value})});state.authenticated=true;$('password').value='';$('login').close();$('logout').hidden=false;await refresh();const id=new URLSearchParams(location.search).get('memo');if(id)await openMemo(id);}catch(error){$('login-error').textContent=error.message;}finally{$('login-submit').disabled=false;}};
-$('logout').onclick=async()=>{if(state.dirty&&!confirm('작성 중인 내용을 지우고 잠글까요?'))return;try{await request('session',{method:'DELETE'});lock();}catch(error){toast(error.message);}};
+$('login').addEventListener('cancel',e=>e.preventDefault());$('login-form').onsubmit=async e=>{e.preventDefault();$('login-submit').disabled=true;$('login-error').textContent='';try{await request('session',{method:'POST',body:JSON.stringify({password:$('password').value})});state.authenticated=true;$('password').value='';$('login').close();$('logout').hidden=false;$('devices-button').hidden=false;await refresh();const id=new URLSearchParams(location.search).get('memo');if(id)await openMemo(id);await openDevices();}catch(error){$('login-error').textContent=error.message;}finally{$('login-submit').disabled=false;}};
+$('logout').onclick=async()=>{if(state.dirty&&!confirm('작성 중인 내용을 지우고 잠글까요?'))return;if(state.registered&&!confirm('잠그면 이 기기의 등록도 해제됩니다. 다음에는 비밀번호를 입력해야 합니다. 잠글까요?'))return;try{await request('session',{method:'DELETE'});lock();}catch(error){toast(error.message);}};
+function deviceName(){
+  const ua=navigator.userAgent;
+  const device=/iPhone/.test(ua)?'iPhone':/iPad/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1)?'iPad':/Android/.test(ua)?'Android':/Macintosh/.test(ua)?'Mac':/Windows/.test(ua)?'Windows':/Linux/.test(ua)?'Linux':'내 기기';
+  const browser=/Edg/.test(ua)?'Edge':/SamsungBrowser/.test(ua)?'삼성 인터넷':/Firefox|FxiOS/.test(ua)?'Firefox':/Chrome|CriOS/.test(ua)?'Chrome':/Safari/.test(ua)?'Safari':'';
+  return [device,browser].filter(Boolean).join(' · ');
+}
+async function loadDevices(){
+  const {devices}=await request('devices');if(!state.authenticated)return;
+  state.registered=devices.some(d=>d.current&&d.registered);$('device-register').hidden=state.registered;$('device-name').disabled=state.registered;
+  $('device-list').replaceChildren(...devices.map(device=>{
+    const row=element('div','device'),info=element('div'),remove=element('button','',device.registered?'해제':'로그아웃');
+    info.append(element('span','',(device.registered?device.name:'등록하지 않은 로그인')+(device.current?' (이 기기)':'')),element('p','muted',device.registered?'최근 접속 '+date(device.last_seen_at):'로그인 '+date(device.created_at)));
+    remove.type='button';remove.onclick=async()=>{
+      if(!confirm(device.current?'이 기기에서 로그아웃할까요? 작성 중인 임시글도 지워집니다.':'이 기기의 접속을 끊을까요?'))return;
+      remove.disabled=true;$('device-error').textContent='';
+      try{await request('devices?id='+device.id,{method:'DELETE'});if(device.current)lock();else await loadDevices();}
+      catch(error){$('device-error').textContent=error.message;remove.disabled=false;}
+    };
+    row.append(info,remove);return row;
+  }));
+}
+async function openDevices(){
+  $('device-error').textContent='';$('device-name').value=deviceName();
+  try{await loadDevices();if(state.authenticated)show('devices');}catch(error){toast(error.message);}
+}
+$('devices-button').onclick=()=>void openDevices();$('close-devices').onclick=()=>$('devices').close();
+$('device-form').onsubmit=async e=>{
+  e.preventDefault();$('register-device').disabled=true;$('device-error').textContent='';
+  try{await request('devices',{method:'POST',body:JSON.stringify({name:$('device-name').value})});await loadDevices();toast('이 기기를 등록했습니다.');}
+  catch(error){$('device-error').textContent=error.message;}finally{$('register-device').disabled=false;}
+};
 window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue='';}});
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('install').hidden=false;});
 $('install').onclick=async()=>{if(deferredInstall){await deferredInstall.prompt();const r=await deferredInstall.userChoice;if(r.outcome==='accepted')$('install').hidden=true;deferredInstall=null;}};
 if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 window.addEventListener('offline',()=>toast('오프라인입니다. 다시 연결한 뒤 기록을 불러오거나 저장해 주세요.'));
-async function start(){try{const session=await request('session');$('logout').hidden=!session.protected;if(!session.authenticated){lock();return;}state.authenticated=true;await refresh();const id=new URLSearchParams(location.search).get('memo');if(id)await openMemo(id);}catch(error){$('board-status').textContent=error.message;}}
+async function start(){try{const session=await request('session');$('logout').hidden=!session.protected;if(!session.authenticated){lock();return;}state.authenticated=true;state.registered=session.registered;$('devices-button').hidden=!session.protected;await refresh();const id=new URLSearchParams(location.search).get('memo');if(id)await openMemo(id);}catch(error){$('board-status').textContent=error.message;}}
 void start();
 
 function updateDailyLyric(){const entry=dailyLyric();$('daily-line').textContent=entry.line;$('lyric-date').textContent=entry.day.replaceAll('-', '.');$('lyric-date').dateTime=entry.day;$('lyric-artist').textContent=entry.artist;$('lyric-song').textContent=entry.song+' ↗';$('lyric-song').href=entry.url;}

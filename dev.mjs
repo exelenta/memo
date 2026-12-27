@@ -5,7 +5,8 @@ import memos from './api/memos.js';
 import memo from './api/memo.js';
 import storage from './api/storage.js';
 import files from './api/files.js';
-const handlers={'/api/session':session,'/api/memos':memos,'/api/memo':memo,'/api/storage':storage,'/api/files':files};
+import devices from './api/devices.js';
+const handlers={'/api/session':session,'/api/memos':memos,'/api/memo':memo,'/api/storage':storage,'/api/files':files,'/api/devices':devices};
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
 const server=createServer(async(req,res)=>{
  const pathname=new URL(req.url,'http://localhost').pathname;

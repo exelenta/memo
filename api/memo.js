@@ -1,4 +1,5 @@
-import { endpoint, memoId, AppError, readBody, capacity } from '../lib/core.js';
+import { memoId, AppError, readBody, capacity } from '../lib/core.js';
+import { endpoint } from '../lib/auth.js';
 import { validatePost } from '../lib/posts.js';
 import { database } from '../lib/db.js';
 export default endpoint(['POST', 'PATCH', 'DELETE'], async req => {
